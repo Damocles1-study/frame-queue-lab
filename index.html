@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'">
+<meta name="description" content="同一毫秒进队和出队，谁先执行？用 200 组合成工件和 Python 回执核对丢帧名单与 P95。">
+<title>第 28 毫秒 · 先到，还是先腾位？</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#182f32;--muted:#496461;--border:#cbdbd3;--paper:#f4f4ed;--white:#fffefa;--green:#006450;--mint:#dff1e8;--rust:#903a19;--orange:#ffe6d6;--gold:#f6bc79}
+body{margin:0;color:var(--ink);font:16px/1.7 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--paper);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main,header>div,footer{width:min(1050px,92%);margin:auto}header{background:#102f32;color:#fffff9}header>div{padding:24px 0 26px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,385px);align-items:center;gap:32px}
+h1,h2,h3,p{margin:0}h1,h2{font-family:"Songti SC","STSong","Noto Serif CJK SC",serif;font-weight:800}
+h1{font-size:clamp(35px,6.6vw,64px);line-height:1.3;letter-spacing:1px;margin:14px 0}
+h2{font-size:clamp(23px,3.6vw,30px);line-height:1.45;margin-bottom:10px}
+h3{font-size:18px;line-height:1.45}header p{max-width:600px;color:#cce0d9}.kicker{font-size:13px;font-weight:650;letter-spacing:2.5px;color:#a7ddd0}
+main{padding:22px 0 18px}
+.panel{padding:clamp(16px,2.5vw,26px);background:var(--white);border:1px solid var(--border);border-radius:16px;margin-bottom:18px}
+.row,.pair,.fields,.stats{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.fields,.row{grid-template-columns:repeat(3,minmax(0,1fr))}.fields{margin:14px 0;padding:15px 0;border-block:1px solid var(--border)}
+label{font-size:15px;font-weight:600;display:block}button,select,input{font:inherit}select{width:100%;padding:8px;background:#fff;color:var(--ink);margin-top:6px;border:1px solid #88a6a0;border-radius:7px;min-height:44px}
+button,.choose{min-height:45px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #75a59b;color:var(--green);background:#fff;border-radius:9px;font-size:15px;font-weight:600;padding:9px 15px;cursor:pointer;line-height:1.6;text-align:center;max-width:100%;word-break:normal}
+button:hover,.choose:hover{background:#e7f4ef}
+button[aria-pressed=true],button.primary{background:var(--green);border-color:var(--green);color:white}button.primary:hover{background:#004939}
+button:disabled{cursor:default;opacity:.55}summary{cursor:pointer;font-weight:650;min-height:38px;line-height:1.6;padding:5px 0;color:var(--green)}
+:focus-visible,.choose:focus-within{outline:3px solid #ac541f;outline-offset:4px}
+.mini,.muted,.stamp,footer{font-size:14px;color:var(--muted)}.stamp{font-size:13px;font-weight:650;color:var(--green);letter-spacing:1.6px;margin-bottom:7px}
+.choices,.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
+.choices>button{flex:1 1 180px}.note{margin:14px 0;padding:13px 16px;background:#f0f4ef;border-left:4px solid var(--green);border-radius:3px}
+.note.bad{color:var(--rust);border-color:var(--rust);background:var(--orange)}
+.tx{margin-top:11px}.divider{margin:20px 0 16px;height:1px;background:var(--border)}
+.stat{background:var(--mint);border-left:4px solid var(--green);border-radius:8px;padding:16px 18px}
+.stat.b{background:#f7ede4;border-color:#b9612d}.stat strong{font-size:clamp(23px,3.7vw,32px);line-height:1.5;display:inline-block;margin-right:5px}
+.stat .lost{color:var(--rust);font-weight:650}
+.mono,code{font-family:"SFMono-Regular",Consolas,monospace;font-size:.94em}
+.tablebox{max-width:100%;overflow-x:auto;margin:12px 0;border:1px solid var(--border);border-radius:9px}
+table{font-size:14px;border-collapse:collapse;text-align:left;width:100%}
+td,th{padding:9px 11px;white-space:nowrap;border-bottom:1px solid #d2ded5}th{color:var(--muted);background:#f0f5f0}tr:last-child td{border-bottom:0}tr.diff td{background:#fff1df;color:#74321a}th:first-child{position:sticky;left:0;z-index:1}
+td:first-child{position:sticky;left:0;background:var(--white)}.timing{padding:14px 15px;border:1px solid var(--border);border-radius:10px}
+.event{display:grid;grid-template-columns:58px 1fr;gap:8px;font-size:14px;padding:9px 0;border-top:1px solid var(--border)}
+.event b{color:var(--green)}.event em{font-style:normal;color:var(--rust);font-weight:600}
+.event span{min-width:0}.timing h3{font-size:16px;margin-bottom:9px}
+[hidden]{display:none!important}.choose{position:relative}.choose input{position:absolute;opacity:0;inset:0;width:100%;height:100%;cursor:pointer}
+#check:empty{display:none}footer{padding:0 0 38px}footer p{margin:7px 0}code{background:#edf0ea;padding:2px 4px;border-radius:4px}
+.bars{display:flex;min-height:17px;overflow:hidden;margin:14px 0 9px;border-radius:3px}.bars i{background:#66817c;width:50%}.bars i+i{background:#ab491b;width:10%}.bars i+i+i{background:#017664;width:39%}.bars i+i+i+i{background:#1d2d33;width:1%}
+/* The arrival preview uses the same event log as the comparison. */
+.queue{min-width:0}
+.queueTitle,.trace-heading,.walk,.only{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.queueTitle{margin-bottom:10px;color:#a7ddd0;font-size:13px}
+.queueTitle b{font:600 15px ui-monospace,monospace;color:var(--gold)}
+.slots{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:12px}
+.slots>div{text-align:center;display:grid;gap:8px}
+.slots b{display:flex;align-items:center;justify-content:center;white-space:pre-wrap;word-break:keep-all;overflow-wrap:normal;padding:6px 9px;font:650 18px/1.2 ui-monospace,monospace;letter-spacing:.04em;border-radius:7px;min-height:66px;background:#b4ecda;color:#102f32}
+.slots>div:first-child b{background:var(--gold)}
+.slots>div:nth-child(2) b{border:1px dashed #a7ddcf;background:#193c3e;color:#b4ecda}
+.slots span{font-size:14px;color:#c3e6dc}
+#presets button{gap:8px;align-items:baseline}
+#presets small{font-size:13px;font-weight:450}
+#answers button:last-child span+span:before{content:"，"}
+#case{margin-top:6px}
+#result,#lab,#verify,#full{scroll-margin-top:20px}
+.event.now{background:var(--mint);margin-inline:-6px;padding-inline:6px}
+.timing+.timing .event.now{background:#f7ede4}
+.walk{justify-content:flex-end}
+.walk button{font-size:14px;padding:6px 13px;min-height:40px}
+.trace-heading{flex-wrap:wrap}
+.only{font-size:14px;color:var(--green);cursor:pointer;min-height:42px}
+.only input{width:18px;height:18px;accent-color:var(--green)}
+.filtered tbody tr:not(.diff){display:none}
+.totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
+.totals>div{display:grid;border-left:4px solid #66817c;padding:4px 10px;gap:4px}
+.totals b{font-size:30px;line-height:1.25}
+.totals span{font-weight:600;font-size:14px}
+.totals>div:nth-child(2){border-color:#ab491b}
+.totals>div:nth-child(3){border-color:#017664}
+.totals>div:nth-child(4){border-color:#1d2d33}
+@media(max-width:950px){
+ header>div{grid-template-columns:1.1fr 1fr;gap:20px}
+ #presets button{display:grid;gap:2px;padding:8px 5px}
+ #answers button{padding:9px 6px}
+ .fields{gap:10px}
+ .walk button{min-height:44px;padding:6px 10px}
+ .slots{gap:7px}
+}
+@media(max-width:750px){
+ header>div{grid-template-columns:1fr;gap:15px;padding:19px 0}
+ h1{font-size:39px;margin:6px 0}
+ .kicker{font-size:12px}
+ header p{font-size:15px;line-height:1.55}
+ .queueTitle{margin-bottom:6px}
+ .slots{gap:8px}
+ .slots b{min-height:47px;font-size:15px;line-height:1.1;padding:6px}
+ .slots>div{gap:3px}
+ .slots span{font-size:12px}
+ main{padding:14px 0}
+ .panel{padding:16px}
+ .fields,.row,.choices{gap:7px}
+ .fields{margin:12px 0;padding:10px 0}
+ .fields label{font-size:14px}
+ select{padding:7px 5px;font-size:16px;margin-top:4px}
+ button{padding:8px 10px}
+ #answers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ #answers button{display:grid;gap:0;font-size:14px;line-height:1.45;padding:6px 3px}
+ #answers button:last-child span+span:before{content:""}
+ .tools{gap:7px}
+ .tools>.mini{flex-basis:100%}
+ .pair{grid-template-columns:1fr 1fr;gap:9px}
+ .timing{padding:9px 11px}
+ .event{display:block}
+ .event>b{display:block}
+ .event .muted,.mini,footer{font-size:13px}
+ .totals{grid-template-columns:1fr 1fr}
+ .totals b{font-size:27px}
+ .trace-heading{gap:4px}
+ .only{min-height:40px}
+ .stat{padding:12px}
+ .stat h3{font-size:16px}
+ .walk{width:100%;justify-content:flex-start;margin-top:8px}
+ .tablebox{border:none}
+ table,tbody{display:block}
+ thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+ tbody tr{display:grid;grid-template-columns:1.15fr 1.5fr 1.15fr;margin-bottom:9px;background:#f0f5f0;border-radius:8px;overflow:hidden}
+ tbody td,td:first-child{position:static;padding:7px 3px;border:none;background:transparent;font-size:13px;white-space:normal;text-align:center}
+ tbody td:before{display:block;color:var(--muted);font-size:12px}
+ tbody td:first-child:before{content:"工件"}
+ tbody td:nth-child(2):before{content:"上料"}
+ tbody td:nth-child(3):before{content:"到机"}
+ tbody td:nth-child(4),tbody td:nth-child(6){grid-column:span 2}
+ tbody td:nth-child(4):before{content:"A 开始 / 结束 / 显示"}
+ tbody td:nth-child(6):before{content:"B 开始 / 结束 / 显示"}
+ tbody td:nth-child(5):before,tbody td:nth-child(7):before{content:"延迟"}
+}
+@media(max-width:530px){
+ .panel{padding:13px}
+ .stamp{font-size:12px;margin-bottom:5px}
+ .panel p:not(.stamp,.mini,.muted){font-size:15px;line-height:1.63}
+ .stats{gap:8px}
+ .stat h3{font-size:15px}
+ .stat strong{font-size:21px;line-height:1.42}
+ .stat{padding:10px 8px;border-left-width:3px}
+ .stat .unit{display:block;white-space:nowrap}
+ #presets button{font-size:14px}
+ #presets small{font-size:12px}
+ .tools>button,.tools>.choose{flex:auto}
+ .event,.event .muted{font-size:13px;line-height:1.55}
+ .timing h3{font-size:14px}
+ .walk button{flex:auto}
+}
+@media(max-width:380px){
+ .fields label,#answers button,#presets button,.walk button{font-size:13px}
+ .fields select{font-size:15px}
+ .walk button{padding:6px}
+ .tools>button,.tools>.choose{font-size:14px;padding:8px}
+ .panel{padding:11px}
+ .queueTitle b{font-size:14px}
+ .stat strong{font-size:19px}
+ .row,.fields,.choices{gap:5px}
+ #presets small{font-size:11px}
+ #presets button{padding-inline:2px}
+}
+@media print{body{background:white;color:black;font-size:11pt}header{background:white;color:black}header p,.kicker{color:#123}.queue,.choices,.tools,.row,.fields,.bars,button,.choose{display:none}header>div{display:block}main,header>div,footer{width:100%;padding:0}.panel{border:0;padding:7px 0}table{font-size:9pt}.pair,.stats{grid-template-columns:1fr 1fr}.timing,.stat{break-inside:avoid}.tablebox{overflow:visible}details[open]{display:block}}
+</style>
+</head>
+<body>
+<header><div><div>
+<div class="kicker">栖山之外　/　离线小实验　01</div>
+<h1>第 28 毫秒</h1>
+<p>一台推理机，门口一个等待位。第三件刚到，第一件恰好做完。有人把两件事换了顺序，报表就变快了。你会签字吗？</p></div>
+<div class="queue">
+  <div class="queueTitle"><b id="gate">第 28 ms 前</b><span>到机前一刻</span></div>
+  <div class="slots">
+    <div><b id="incoming">0003</b><span>即将到达</span></div>
+    <div><b id="waiting">0002</b><span id="held">等待位 1/1</span></div>
+    <div><b id="active">0001</b><span>推理中</span></div>
+  </div>
+</div></div></header>
+<main>
+<noscript><section class="panel">交互计算需要本地 JavaScript。也可用标准 Python 运行离线包内的 verify.py。无需调整系统安全设置。</section></noscript>
+<section class="panel" id="lab">
+<p class="stamp">01　选一批，先做判断</p>
+<h2>先腾位，还是先收件？</h2>
+<div class="row" id="presets">
+<button data-set="3,20,1" aria-pressed="true"><span>第 28 毫秒</span><small>3 件 · 20 ms</small></button>
+<button data-set="22,11,1" aria-pressed="false"><span>同一张报表</span><small>22 件 · 11 ms</small></button>
+<button data-set="3,19,1" aria-pressed="false"><span>少 1 毫秒</span><small>3 件 · 19 ms</small></button>
+</div>
+<div class="fields">
+<label>来件数<select id="size"></select></label><label>每件推理<select id="service"></select></label><label>等待位数<select id="capacity"></select></label>
+</div>
+<p>每 10 ms 上料，8 ms 后到机。机内工件不占等待位。队满就丢帧，对应工件另行隔离。两种规则只在完成与到达同刻时有区别。</p>
+<p class="tx"><b>把 A「先腾位」改成 B「先收件」，结果会怎样？</b></p>
+<div class="choices" id="answers">
+<button data-pick="0"><span>丢帧名单</span><span>不变</span></button><button data-pick="1"><span>完成数</span><span>会变</span></button><button data-pick="2"><span>完成数相同</span><span>名单变</span></button>
+</div>
+<div class="tools"><button class="primary" id="peek">直接看对照</button><button id="reset">恢复初始例题</button><span class="mini">本页只记每组首次选择。刷新即清空。</span></div>
+<p class="mini" id="case" role="status"></p>
+<div id="result" hidden>
+<div id="verdict" class="note" role="status"></div>
+<div class="stats" id="stats"></div>
+<p id="lesson" class="tx"></p>
+<div class="divider"></div>
+<div class="trace-heading">
+  <h3 id="when" aria-live="polite">找第一处不同</h3>
+  <div class="walk"><button id="prev">上一刻</button><button id="locate">回到分歧</button><button id="next">下一刻</button></div>
+</div>
+<p id="why" class="mini tx"></p>
+<div class="pair tx" id="log"></div>
+<details class="tx" id="full"><summary>看每件的起止时间和延迟</summary>
+<div class="trace-heading"><p class="mini">每栏依次为推理开始、结束与显示时刻，单位 ms。浅橙色标出两边不同的工件。</p>
+  <label class="only"><input id="different" type="checkbox">只看不同件</label></div>
+<div id="table" class="tablebox" tabindex="0" role="region" aria-label="逐件对照表"></div></details>
+<div class="tools"><button id="control">换成 3 件、推理 19 ms 做对照</button><button id="second">试 22 件那一批</button></div>
+</div>
+</section>
+<section class="panel" id="verify">
+<p class="stamp">02　换一台电脑复查</p>
+<h2>200 组里，哪些差别会被报表藏住？</h2>
+<p>5 种来件数 × 10 种推理时长 × 4 种等待位数。每组跑两种同刻规则。只使用内置合成条件，整组在本机一次算完，不读取其他项目。</p>
+<div class="tools"><button class="primary" id="all">计算 200 组</button><button id="save">导出 200 组回执</button><label class="choose">选择回执复算<input id="file" type="file" accept=".json,application/json" aria-label="选择一份 Q28.1 回执独立复算"></label></div>
+<p class="mini" id="saving" role="status"></p>
+<div class="note" id="check" role="status"></div>
+<div id="grid" hidden></div>
+<details class="tx"><summary>怎样用另一种算法独立检查？</summary>
+<p>解压离线包，在浏览器里打开 <code>index.html</code>，点「导出 200 组回执」。在同一目录用 Python 3.8 或以上版本运行 <code>python3 -I -B verify.py</code>。Windows 可用 <code>py -3 -I -B verify.py</code>。它按最早可开工的时刻独立计算，写出一个新文件，不覆盖旧回执。</p>
+<p class="tx">分别选择这两份原始 JSON。网页逐组核对完成数、完成件 P95 和丢帧件号。只读取你选的文件，最多 64 KiB。可在另一台机器重复操作。回执不证明来源设备、现场操作或个人成绩。</p>
+</details></section>
+<section class="panel">
+<p class="stamp">03　你来改验收标准</p>
+<h2>一次只改一个条件</h2>
+<p>先说清楚同刻顺序由谁规定。改成 19 ms、20 ms、21 ms 各试一次。再让 AI 寻找完成数与 P95 都相同、丢帧名单不同的批次。要求它交出输入、两份逐件记录和最早不同的时刻。你自己复算后，才判断是否能接受。</p>
+<details class="tx"><summary>这台简化产线怎么算</summary>
+<p>单机、单件、先进先出，首件从 0 ms 上料。推理结束后固定 15 ms 到达客户显示。仅在本题参数内，下游写盘不会排队。延迟等于显示时刻减上料时刻。完成件延迟升序，取 0.95 乘完成数向上取整的名次。丢帧件不参加这个分位数，必须另外列出。</p>
+<p class="tx">所有工件、时间和队列均由程序合成。这里没有真实相机、GPU 推理和云端 AI。页面不写进度，不接设备，不需要网络。公开练习可以查看源码，不能用于防作弊考试。</p>
+</details>
+</section>
+</main>
+<footer><p>Q28.1　/　设计时参考了邓俊辉《数据结构》中关于队列的讨论，以及《栈与队列》课件。此处只使用自行设定的工件和时序。</p><p>网页与 Python 相互核对。页面关闭即停，无自动上传。下载由浏览器处理。</p></footer>
+<script id="queue-engine">
+'use strict';
+// A bounded teaching model. Each job has a feed time and only one decode.
+// No network, no wall clock, no user-supplied code, no persistent storage.
+const Lab = (() => {
+ const sizes=[3,6,10,22,24], services=[10,11,12,19,20,21,25,30,40,50], caps=[1,2,3,4];
+ function run(n,service,cap,freeFirst) {
+   if (!sizes.includes(n)||!services.includes(service)||!caps.includes(cap)||typeof freeFirst!=='boolean')
+       throw RangeError('仅支持页面内的合成参数');
+   const rows=Array.from({length:n},(_,i)=>({id:i+1,feed:i*10,ready:8+i*10,start:null,end:null,shown:null,latency:null}));
+   const events=rows.map(r=>({time:r.ready,type:'in',row:r}));
+   let current=null, seq=0;
+   const queue=[],drops=[],log=[];
+   const rank=t=> (t==='out')===freeFirst?0:1;
+   function start(r,at){
+     current=r; r.start=at;
+     events.push({time:at+service,type:'out',row:r});
+   }
+   while(events.length){
+     events.sort((a,b)=>a.time-b.time||rank(a.type)-rank(b.type)||a.row.id-b.row.id);
+     const {time,type,row}=events.shift();
+     let action;
+     if(type==='out'){
+       if (current!==row) throw Error('完成事件与当前件不一致');
+       current=null; row.end=time; row.shown=time+15; row.latency=row.shown-row.feed;
+       action='推理结束';
+       if(queue.length) start(queue.shift(),time);
+     }else if (!current){start(row,time);action='直接推理'}
+     else if(queue.length<cap){queue.push(row);action='进入等待'}
+     else{drops.push(row.id);action='丢帧'}
+     log.push({seq:++seq,time,id:row.id,action,active:current?current.id:null,waiting:queue.map(r=>r.id)});
+   }
+   const times=rows.filter(r=>r.latency!==null).map(r=>r.latency).sort((a,b)=>a-b);
+   if(times.length+drops.length!==n||queue.length||current)throw Error('件数不守恒');
+   return {rows,log,drops,done:times.length,p95:times[Math.ceil(times.length*95/100)-1]};
+ }
+ function kind(a,b){
+   return a.done!==b.done?1:a.drops.join()===b.drops.join()?0:a.p95!==b.p95?2:3;
+ }
+ function grid(){
+    const counts=[0,0,0,0], rows=[];
+    for (const n of sizes) for (const t of services) for (const c of caps) {
+      const a=run(n,t,c,true), b=run(n,t,c,false);
+      counts[kind(a,b)]++;
+      rows.push([n,t,c,a.done,a.p95,a.drops,b.done,b.p95,b.drops]);
+    }
+    return {counts,rows};
+ }
+ function receipt(kind='event-js') {
+    if (!['event-js','finish-py'].includes(kind)) throw Error('未知计算方式');
+    return {format:'Q28.1',engine:kind,rows:grid().rows};
+ }
+ function validate(txt) {
+   if(typeof txt!=='string'||txt.length>65536||!txt.trim()) throw Error('文件为空或超过 64 KiB。');
+   let doc;
+   try{doc=JSON.parse(txt)}catch(e){throw Error('不是有效的 JSON 回执。')}
+   if(!doc||typeof doc!=='object'||Array.isArray(doc)||Object.keys(doc).sort().join()!=='engine,format,rows'
+     ||doc.format!=='Q28.1'||!['event-js','finish-py'].includes(doc.engine)||!Array.isArray(doc.rows)||doc.rows.length!==200)
+      throw Error('版本、字段、算法名称或行数不符。只收 Q28.1 的 200 组数据。');
+   const expected=grid().rows;
+   for(let i=0;i<200;i++){
+      const row=doc.rows[i], check=expected[i];
+      if(!Array.isArray(row)||row.length!==9||!row.every((x,j)=>{
+        const y=check[j];
+        return Array.isArray(y)?Array.isArray(x)&&x.length===y.length&&x.every((v,p)=>v===y[p]):x===y;
+      })) throw Error('第 '+(i+1)+' 组与本地复算不符。应核对 '+check[0]+' 件、推理 '+check[1]+' ms、等待位 '+check[2]+'。');
+   }
+   // Both writers emit this exact ASCII form. Requiring it rejects duplicate keys and coercions.
+   if(txt.trim()!==JSON.stringify({format:'Q28.1',engine:doc.engine,rows:expected}))throw Error('请使用工具原样导出的回执。字段顺序、重复键或数字写法异常。');
+   return doc.engine;
+ }
+ return Object.freeze({run,kind,grid,receipt,validate,sizes,services,caps});
+})();
+</script>
+<script>
+(()=>{
+'use strict';
+const $=s=>document.getElementById(s), id=x=>String(x).padStart(4,'0');
+const fields=[$('size'),$('service'),$('capacity')];
+const memory=new Map();
+let playback=null;
+const numberList=(items)=>items.map(id).join('、')||'无';
+const names=['丢帧名单不变','完成数会变','完成数相同，名单变'];
+const values=()=>fields.map(s=>Number(s.value));
+function change(){
+ const key=values().join(',');
+ $('result').hidden=true;
+ $('different').checked=false;
+ const before=windowAt(Lab.run(...values(),true),Lab.run(...values(),false));
+ $('gate').textContent='第 '+before.entry.ready+' ms 前';
+ $('incoming').textContent=id(before.entry.id);
+ $('waiting').textContent=before.waiting.map(id).join('  ')||'空';
+ $('held').textContent='等待位 '+before.waiting.length+'/'+values()[2];
+ $('active').textContent=before.active?id(before.active):'空';
+
+ $('full').open=false;
+ for(const b of $('presets').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.set===key));
+ $('case').textContent='当前 '+values()[0]+' 件，推理 '+values()[1]+' ms，等待位 '+values()[2]+' 个。'+(memory.has(key)?'本组已看过，可再复演。':'尚未揭晓。');
+ for(const b of $('answers').querySelectorAll('button')) b.setAttribute('aria-pressed',String(memory.get(key)===Number(b.dataset.pick)));
+}
+function preset(v){fields.forEach((s,i)=>s.value=String(v[i])); change()}
+function place(el){
+ el.scrollIntoView({block:'start',behavior:'instant'});
+}
+function back(v){preset(v);$('presets').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});place($('lab'))}
+function stats(job,title,cs){
+ return '<div class="stat '+cs+'"><h3>'+title+'</h3><p><span class="unit"><strong>'+job.done+'</strong>件完成</span> <span class="unit"><strong>'+job.p95+'</strong>ms P95</span></p><p class="'+(job.drops.length?'lost':'')+'">丢帧件号　'+numberList(job.drops)+'</p></div>';
+}
+function events(job,title,t){
+ let shown=job.log.filter(x=>x.time===t);
+ const earlier=job.log.filter(x=>x.time<t).slice(-1),later=job.log.filter(x=>x.time>t).slice(0,1);
+ return '<div class="timing"><h3>'+title+'</h3>'+earlier.concat(shown,later).map(x=>'<div class="event'+(x.time===t?' now':'')+'"><b>'+x.time+' ms</b><span>'+id(x.id)+'　'+(x.action==='丢帧'?'<em>丢帧</em>':x.action)+'<br><span class="muted">机内 '+(x.active?id(x.active):'空')+' · 等待 '+numberList(x.waiting)+'</span></span></div>').join('')+'</div>';
+}
+function times(r){return r.start===null?'<td>丢帧</td><td>—</td>':'<td>'+r.start+' / '+r.end+' / '+r.shown+'</td><td>'+r.latency+'</td>'}
+// Pick the first arrival that changes admission. If none, show a simultaneous
+// pair for comparison, or the final arrival when no timestamps coincide.
+function windowAt(a,b){
+ const divergence = a.rows.find((r,i)=>r.start!==b.rows[i].start);
+ const tie=a.log.find((e,i,L)=>i>0&&L[i-1].time===e.time);
+ const entry=divergence||a.rows.find(r=>r.ready===tie?.time)||a.rows[a.rows.length-1];
+ const prior=a.log.filter(x=>x.time<entry.ready);
+ const {waiting=[],active=null}=prior[prior.length-1]||{};
+ return {entry,waiting,active,divergence:!!divergence,tie:!!tie};
+}
+function showTime(index){
+ const {a,b,times,entry,divergence,tie}=playback;
+ const t=times[index];
+ if(t===undefined)return;
+ playback.index=index;
+ const selected=t===entry.ready;
+ const flag=divergence?'第一次影响收件':tie?'同刻，名单不变':'最后一件到达';
+ $('when').textContent='第 '+t+' 毫秒　/　'+(selected?flag:'事件 '+(index+1)+' / '+times.length);
+ $('why').textContent=selected
+   ?(divergence?'对照 '+id(entry.id)+' 到达的前后。每行显示动作完成后的推理机和等待位。':tie?'两个动作同时发生，等待位够用。先后不同，实际收件相同。':'本组没有推理结束和到达同刻的情况。')
+   :'高亮当前时刻。灰色文字记录每个动作完成后的机内工件和等待队列。';
+ $('prev').disabled=index===0;
+ $('next').disabled=index===times.length-1;
+ $('locate').disabled=selected;
+ $('locate').textContent=divergence?'回到分歧':'回到例题';
+ $('log').innerHTML=events(a,'A　先腾位',t)+events(b,'B　先收件',t);
+}
+function showRows(){
+ $('table').classList.toggle('filtered',$('different').checked);
+}
+
+function reveal(p){
+ const v=values(), key=v.join(','), a=Lab.run(...v,true), b=Lab.run(...v,false), k=Lab.kind(a,b);
+ if(!memory.has(key))memory.set(key,p);
+ const first=memory.get(key);
+ const actual=Math.min(2,k);
+ for(const btn of $('answers').querySelectorAll('button'))btn.setAttribute('aria-pressed',String(Number(btn.dataset.pick)===p));
+ let s=(first===-1?'本组先看了对照。':'首答「'+names[first]+'」'+(first===actual?'与本组一致。':'与本组不符。'));
+ if(first!==p&&p!==-1)s+='这次选了「'+names[p]+'」。';
+ $('verdict').textContent=s+'实算结果为「'+names[actual]+'」。';
+ $('case').textContent='当前组可重复查看。刷新页面会清空所有选择。';
+ $('stats').innerHTML=stats(a,'A　先腾位','')+stats(b,'B　先收件','b');
+ const lessons=[
+ '两种规则收下了同一批工件。对照成立时，别硬找一次丢帧。试着把 3 件、1 个等待位的推理时长从 19 ms 改回 20 ms。',
+ '少算了工件，完成件 P95 也随之改变。比较速度之前，先核对哪些件进入了统计，再问丢帧件如何处置。',
+ '完成件一样多，丢帧的工件却变了。两组 P95 来自不同名单，不能直接把较小的数当成改进。',
+ '只收完成数和 P95，两张报表完全一样。去对一下丢帧件号，再判断两次是否等价。'];
+ $('lesson').textContent=lessons[k];
+ const initial=windowAt(a,b);
+ const timesInBatch=[...new Set(a.log.concat(b.log).map(x=>x.time))].sort((x,y)=>x-y);
+ playback={a,b,...initial,times:timesInBatch};
+ showTime(timesInBatch.indexOf(initial.entry.ready));
+ $('table').innerHTML='<table><thead><tr><th>工件</th><th>上料</th><th>到机</th><th>A 起 / 止 / 显示</th><th>延迟</th><th>B 起 / 止 / 显示</th><th>延迟</th></tr></thead><tbody>'+a.rows.map((r,i)=>'<tr class="'+(r.start!==b.rows[i].start?'diff':'')+'"><td>'+id(r.id)+'</td><td>'+r.feed+'</td><td>'+r.ready+'</td>'+times(r)+times(b.rows[i])+'</tr>').join('')+'</tbody></table>';
+ $('result').hidden=false;
+ $('different').checked=false;
+ $('different').disabled=!initial.divergence;
+ showRows();
+
+}
+function showGrid(){
+ const {rows,counts}=Lab.grid();
+ const examples=rows.filter(r=>r[3]===r[6]&&r[4]===r[7]&&r[5].join()!==r[8].join());
+ $('grid').innerHTML='<div class="totals">'+counts.map((n,i)=>'<div><b>'+n+'</b><span>'+['名单不变','完成数改变','名单和 P95 改变','仅名单改变'][i]+'</span></div>').join('')+'</div><div class="bars" aria-hidden="true">'+counts.map(n=>'<i style="width:'+(n/2)+'%"></i>').join('')+'</div><p role="status">每组先对完成数。数量相同，再看丢帧名单和 P95。最后 <b>'+counts[3]+' 组</b>的完成数和 P95 都相同，丢帧名单却不同。</p><p class="mini tx">这是刻意选取的参数网格，不能换算成工厂事故概率。点击下面的例子查看逐件记录。</p><div class="tools" id="openExamples">'+examples.map((r,i)=>'<button data-idx="'+i+'">'+r[0]+' 件 · '+r[1]+' ms · '+r[2]+' 位</button>').join('')+'</div>';
+ $('grid').hidden=false;
+ const area=$('openExamples');
+ area.querySelectorAll('button').forEach(btn=>btn.addEventListener('click',()=>openCase(examples[Number(btn.dataset.idx)].slice(0,3),true)));
+}
+function save(){
+ showGrid();
+ const raw=JSON.stringify(Lab.receipt());
+ Lab.validate(raw);
+ let url;
+ try{
+  url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+  const a=document.createElement('a');
+  a.href=url;a.download='Q28-web.json';document.body.appendChild(a);a.click();a.remove();
+  $('saving').textContent='已请求下载 Q28-web.json。请在浏览器的下载列表确认是否保存。';
+ }catch(e){$('saving').textContent='当前环境没能导出，可直接核对上面的计算结果。'}
+ finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),5000)}
+}
+let request=0;
+async function check(){
+ const file=$('file').files?.[0],current=++request;
+ if(!file)return;
+ $('check').className='note';$('check').textContent='正在核对所选回执…';
+ try{
+   if(file.size>65536)throw Error('回执上限为 64 KiB。');
+   let raw;
+   try{raw=await file.text()}catch(e){throw Error('读取失败，请检查文件是否保存在本机。')}
+   if(current!==request)return;
+   const engine=Lab.validate(raw);
+   $('check').textContent='通过　200 组结果与本机重算一致。'+(engine==='finish-py'?'自报为 Python 完工时刻法。':'自报为网页事件法，属于同实现复演。')+'未验证来源设备。';
+ }catch(e){if(current===request){$('check').className='note bad';$('check').textContent='未接收　'+e.message}}
+ finally{if(current===request)$('file').value=''}
+}
+fields.forEach((s,i)=>{s.innerHTML=[Lab.sizes,Lab.services,Lab.caps][i].map(x=>'<option value="'+x+'">'+x+(i===1?' ms':'')+'</option>').join('');s.addEventListener('change',change)});
+$('presets').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>preset(b.dataset.set.split(','))));
+$('answers').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{reveal(Number(b.dataset.pick));place($('result'))}));
+$('peek').addEventListener('click',()=>{reveal(-1);place($('result'))});
+$('reset').addEventListener('click',()=>preset([3,20,1]));
+$('second').addEventListener('click',()=>back([22,11,1]));
+$('control').addEventListener('click',()=>back([3,19,1]));
+$('all').addEventListener('click',showGrid);
+$('save').addEventListener('click',save);
+$('file').addEventListener('change',check);
+$('different').addEventListener('change',showRows);
+$('prev').addEventListener('click',()=>showTime(playback.index-1));
+$('next').addEventListener('click',()=>showTime(playback.index+1));
+$('locate').addEventListener('click',()=>showTime(playback.times.indexOf(playback.entry.ready)));
+function openCase(v,compare=false){
+ preset(v);
+ reveal(-1);
+ if(compare){
+   $('full').open=true;
+   $('different').checked=!$('different').disabled;
+   showRows();
+   place($('full'));
+ }else place($('result'));
+}
+function enter(){
+ // These anchors open reproducible examples. Arbitrary URL data is ignored.
+ switch(location.hash){
+  case '#tie':openCase([3,20,1]);break;
+  case '#same':openCase([22,11,1]);break;
+  case '#compare':openCase([22,11,1],true);break;
+  case '#other':openCase([24,12,3],true);break;
+  case '#control':openCase([3,19,1]);break;
+  case '#grid':preset([3,20,1]);showGrid();place($('verify'));break;
+  default:preset([3,20,1]);
+ }
+}
+preset([3,20,1]);
+// On reload, a previous fragment may have a taller, expanded table. Restore
+// the named example rather than the old pixel offset in the collapsed layout.
+if ('scrollRestoration' in history) history.scrollRestoration='manual';
+window.addEventListener('hashchange',enter);
+if(location.hash)enter();
+
+})();
+
+</script>
+</body>
+</html>
